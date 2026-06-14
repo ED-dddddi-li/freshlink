@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="rule-tip">🔍 FR-09 / UC-08：AI 建议、人工修改、最终执行全程留痕（R3/R7），支撑课程要求的「AI使用记录与人工复核」展示。</div>
+<div class="panel">
+  <h2>AI 建议复盘：建议量 vs 人工最终量</h2>
+  <table>
+    <thead><tr><th>门店</th><th>商品</th><th>AI原始建议</th><th>最终订货量</th><th>偏差</th>
+    <th>置信度</th><th>审核结果</th><th>审核人</th><th>人工判断原因</th></tr></thead>
+    <tbody id="review-body"><tr><td colspan="9">加载中…</td></tr></tbody>
+  </table>
+</div>
+<div class="charts3">
+  <div class="panel">
+    <h2>AI 模型版本与训练记录（model_training_log）</h2>
+    <table>
+      <thead><tr><th>版本</th><th>训练日期</th><th>样本数</th><th>MAPE</th><th>R²</th><th>状态</th></tr></thead>
+      <tbody id="model-body"></tbody>
+    </table>
+  </div>
+  <div class="panel">
+    <h2>操作审计日志（audit_log，最近100条）</h2>
+    <div style="max-height:420px;overflow:auto">
+    <table>
+      <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>人工决策说明</th></tr></thead>
+      <tbody id="audit-body"></tbody>
+    </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function load() {
+  const data = await api("/api/ailog");
+  document.getElementById("review-body").innerHTML = data.reviews.map(r => {
+    const dev = r.deviation === 0 ? "0" :
+      `<span style="color:${r.deviation > 0 ? '#1e8449' : '#c0392b'}">${r.deviation > 0 ? "+" : ""}${r.deviation}</span>`;
+    const st = { "已接受": "b-green", "已调整": "b-blue", "已驳回": "b-red" };
+    return `<tr><td>${esc(r.store_name)}</td><td>${esc(r.product_name)}</td>
+      <td>${r.original_suggestion ?? "-"}</td><td>${r.suggested_order_qty}</td><td>${dev}</td>
+      <td>${r.model_confidence.toFixed(2)}</td>
+      <td><span class="badge ${st[r.review_status_name] || 'b-gray'}">${r.review_status_name}</span></td>
+      <td>${esc(r.reviewer || "-")}</td><td>${esc(r.review_comment || "接受AI建议")}</td></tr>`;
+  }).join("") || "<tr><td colspan='9'>暂无已审核建议。请用采购专员账号（E003）在「AI补货建议审核」页操作后查看。</td></tr>";
+
+  document.getElementById("model-body").innerHTML = data.models.map(m =>
+    `<tr><td>${m.model_version}</td><td>${m.training_date}</td><td>${fmt(m.training_samples)}</td>
+     <td>${m.mape_score}%</td><td>${m.r2_score}</td>
+     <td>${["训练中","<span class='badge b-green'>已上线</span>","已废弃"][m.status]}</td></tr>`).join("");
+
+  document.getElementById("audit-body").innerHTML = data.audit.map(a =>
+    `<tr><td style="white-space:nowrap">${a.created_at || ""}</td><td>${esc(a.emp_name)}</td>
+     <td><span class="badge b-blue">${a.action_type}</span></td>
+     <td>${a.target_table}#${a.target_id}</td><td>${esc(a.human_decision || "-")}</td></tr>`).join("");
+}
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

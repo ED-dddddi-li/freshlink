@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="rule-tip">📲 UC-01：扫码入库三步完成——选订单商品 → 录批次效期 → 提交。BR-02：生产日期、效期截止日缺失时系统拒绝入库。</div>
+<div class="charts3">
+  <div class="panel">
+    <h2>① 本店待收货订单</h2>
+    <div id="pending">加载中…</div>
+  </div>
+  <div class="panel">
+    <h2>② 批次登记（模拟扫码）</h2>
+    <div id="form-product" style="font-size:13px;color:#567;margin-bottom:10px">请先在左侧选择到货商品</div>
+    <div class="form-row">
+      <div><label>生产日期 *</label><input type="date" id="f-prod"></div>
+      <div><label>效期截止日 *</label><input type="date" id="f-expiry"></div>
+    </div>
+    <div class="form-row">
+      <div><label>实收数量 *</label><input type="number" id="f-qty" min="0" style="width:110px"></div>
+      <div><label>拒收数量</label><input type="number" id="f-reject" min="0" value="0" style="width:110px"></div>
+      <div><label>冷链温度(℃)</label><input type="number" id="f-temp" step="0.1" style="width:110px" placeholder="冷藏品填写"></div>
+    </div>
+    <div class="form-row">
+      <div style="flex:1"><label>拒收/异常原因</label><input id="f-reject-reason" style="width:100%" placeholder="数量不符或质量异常时填写（UC-01 异常分支）"></div>
+    </div>
+    <button class="btn" onclick="submitInbound()">✓ 提交入库（生成库存批次）</button>
+    <div class="hint">提交后自动更新订单收货进度，并即时刷新该批次临期风险（UC-05 触发）。</div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let sel = null;
+
+async function load() {
+  const data = await api("/api/inbound/pending");
+  if (!data.items.length) {
+    document.getElementById("pending").innerHTML = "<span class='hint'>暂无待收货订单。可让采购专员（E003）先在「AI补货建议审核」中通过建议生成采购单，供应商（E900）确认后即出现在这里。</span>";
+    return;
+  }
+  document.getElementById("pending").innerHTML = data.items.map(o =>
+    `<div style="margin-bottom:10px"><b>${o.order_code}</b> <span class="hint">${esc(o.supplier_name)} | 期望到货 ${o.expected_delivery_date}</span>
+     <table><thead><tr><th>商品</th><th>订购</th><th>已收</th><th></th></tr></thead><tbody>` +
+    o.details.map(d =>
+      `<tr><td>${esc(d.product_name)}</td><td>${d.order_qty} ${d.unit}</td><td>${d.received_qty}</td>
+       <td><button class="btn small" onclick='pick(${o.order_id}, ${JSON.stringify(d)})'>📷 扫码收货</button></td></tr>`
+    ).join("") + "</tbody></table></div>"
+  ).join("");
+}
+
+function pick(orderId, d) {
+  sel = { order_id: orderId, detail: d };
+  document.getElementById("form-product").innerHTML =
+    `当前商品：<b>${esc(d.product_name)}</b>（保质期 ${d.shelf_life_days} 天，待收 ${d.order_qty - d.received_qty} ${d.unit}）`;
+  const today = new Date().toISOString().slice(0, 10);
+  document.getElementById("f-prod").value = today;
+  const exp = new Date(); exp.setDate(exp.getDate() + d.shelf_life_days);
+  document.getElementById("f-expiry").value = exp.toISOString().slice(0, 10);
+  document.getElementById("f-qty").value = d.order_qty - d.received_qty;
+}
+
+async function submitInbound() {
+  if (!sel) { toast("请先选择到货商品", true); return; }
+  try {
+    const r = await api("/api/inbound", { method: "POST", body: JSON.stringify({
+      order_id: sel.order_id, product_id: sel.detail.product_id,
+      production_date: document.getElementById("f-prod").value,
+      expiry_date: document.getElementById("f-expiry").value,
+      receive_qty: document.getElementById("f-qty").value,
+      reject_qty: document.getElementById("f-reject").value,
+      reject_reason: document.getElementById("f-reject-reason").value,
+      temperature_record: document.getElementById("f-temp").value || null }) });
+    toast(`入库成功，批次号 ${r.batch_code}，库存批次已可追溯（FR-03）`);
+    sel = null;
+    document.getElementById("form-product").textContent = "请先在左侧选择到货商品";
+    load();
+  } catch (e) { toast(e.message, true); }
+}
+
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

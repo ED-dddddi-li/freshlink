@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <h2>库存批次台账（FR-02/03，门店角色仅显示本店 · R1）</h2>
+  <table>
+    <thead><tr><th>批次ID</th><th>门店</th><th>商品</th><th>生产日期</th><th>效期截止</th>
+    <th>剩余天数</th><th>入库量</th><th>当前库存</th><th>风险等级</th></tr></thead>
+    <tbody id="tbody"><tr><td colspan="9">加载中…</td></tr></tbody>
+  </table>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function load() {
+  const data = await api("/api/inventory");
+  document.getElementById("tbody").innerHTML = data.items.map(b => `
+    <tr><td>${b.batch_id}</td><td>${esc(b.store_name)}</td>
+    <td>${esc(b.product_name)} <span class="hint">${esc(b.specification || "")}</span></td>
+    <td>${b.production_date}</td><td>${b.expiry_date}</td>
+    <td>${b.remaining_days < 0 ? "<span class='conf-low'>已过期</span>" : b.remaining_days + " 天"}</td>
+    <td>${b.inbound_qty}</td><td><b>${b.current_qty}</b> ${b.unit}</td>
+    <td>${riskBadge(b.risk_level)}</td></tr>`).join("") || "<tr><td colspan='9'>暂无库存</td></tr>";
+}
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

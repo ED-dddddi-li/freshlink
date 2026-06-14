@@ -1,0 +1,4 @@
+flask>=2.0
+requests>=2.20
+python-docx>=0.8
+gunicorn>=21.0

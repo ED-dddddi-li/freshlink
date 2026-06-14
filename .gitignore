@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+freshlink.db
+integration_results.json
+.venv/
+venv/
+.DS_Store

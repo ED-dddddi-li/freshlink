@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="rule-tip">⏰ UC-05/06：系统按「剩余效期 + 库存量 + 近7日销速」识别临期风险（BR-06）。折扣、调拨、报损均须店长确认，AI 不自动执行（BR-07）。红色任务须当日处理。</div>
+<div class="panel">
+  <h2>临期风险任务（实时扫描）</h2>
+  <table>
+    <thead><tr><th>门店</th><th>商品</th><th>效期截止</th><th>剩余</th><th>库存</th>
+    <th>日均销速</th><th>预计售罄</th><th>风险</th><th>AI处理建议</th><th>店长操作</th></tr></thead>
+    <tbody id="tbody"><tr><td colspan="10">扫描中…</td></tr></tbody>
+  </table>
+</div>
+
+<div class="modal-mask" id="handleModal">
+  <div class="modal">
+    <h3 id="h-title">处理临期任务</h3>
+    <div id="h-info" style="font-size:13px;color:#567;margin-bottom:12px"></div>
+    <div id="h-discount" style="display:none">
+      <div class="form-row"><div><label>折扣率（0.7 = 7折）</label><input type="number" id="h-rate" step="0.05" min="0.1" max="0.95" value="0.7" style="width:120px"></div></div>
+    </div>
+    <div id="h-transfer" style="display:none">
+      <div class="form-row">
+        <div><label>调入门店</label><select id="h-store"></select></div>
+        <div><label>调拨数量</label><input type="number" id="h-tqty" min="1" style="width:110px"></div>
+      </div>
+      <div class="form-row"><div style="flex:1"><label>调拨原因（必填）</label><input id="h-treason" style="width:100%" placeholder="如：本店销速不足，调往高动销门店"></div></div>
+    </div>
+    <div id="h-loss" style="display:none">
+      <div class="form-row">
+        <div><label>报损数量</label><input type="number" id="h-lqty" min="1" style="width:110px"></div>
+        <div><label>原因分类（BR-08）</label>
+          <select id="h-lcat"><option value="0">过期</option><option value="1">变质</option>
+          <option value="2">破损</option><option value="3">失窃</option><option value="4">其他</option></select></div>
+        <div><label>处理方式</label>
+          <select id="h-lmethod"><option value="0">销毁</option><option value="1">退供应商</option>
+          <option value="2">捐赠</option><option value="3">转加工</option></select></div>
+      </div>
+      <div class="form-row"><div style="flex:1"><label>详细原因（必填，不得笼统）</label><input id="h-lreason" style="width:100%" placeholder="如：6/10批次效期到期，折扣后仍剩余8件"></div></div>
+    </div>
+    <div class="actions">
+      <button class="btn gray" onclick="closeModal('handleModal')">取消</button>
+      <button class="btn" onclick="submitHandle()">店长确认执行（BR-07）</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const role = "{{ user.role_code }}";
+let tasks = [], stores = [], cur = null, curAction = null;
+
+async function load() {
+  const data = await api("/api/expiry/tasks");
+  tasks = data.items; stores = data.stores;
+  document.getElementById("tbody").innerHTML = tasks.map(t => {
+    const ops = role === "store_manager" ? `
+      <button class="btn small" onclick="openHandle(${t.batch_id},'discount')">折扣</button>
+      <button class="btn small orange" onclick="openHandle(${t.batch_id},'transfer')">调拨</button>
+      <button class="btn small red" onclick="openHandle(${t.batch_id},'loss')">报损</button>` :
+      "<span class='hint'>仅店长可处理</span>";
+    return `<tr><td>${esc(t.store_name)}</td><td>${esc(t.product_name)}</td>
+      <td>${t.expiry_date}</td>
+      <td>${t.remaining_days < 0 ? "<span class='conf-low'>已过期</span>" : t.remaining_days + " 天"}</td>
+      <td>${t.current_qty}</td><td>${t.velocity}/天</td>
+      <td>${t.sellout_days == null ? "无销量" : t.sellout_days + " 天"}</td>
+      <td>${riskBadge(t.risk_level)}</td><td style="max-width:200px">${esc(t.advice)}</td><td>${ops}</td></tr>`;
+  }).join("") || "<tr><td colspan='10'>🎉 当前没有黄/红临期任务</td></tr>";
+}
+
+function openHandle(batchId, action) {
+  cur = tasks.find(t => t.batch_id === batchId); curAction = action;
+  const titles = { discount: "临期折扣（生成促销记录）", transfer: "门店调拨", loss: "报损登记（BR-08）" };
+  document.getElementById("h-title").textContent = titles[action];
+  document.getElementById("h-info").innerHTML =
+    `${esc(cur.product_name)} | 批次 #${cur.batch_id} | 剩余 ${cur.remaining_days} 天 | 库存 ${cur.current_qty} 件 | AI建议：${esc(cur.advice)}`;
+  ["discount", "transfer", "loss"].forEach(a =>
+    document.getElementById("h-" + a).style.display = a === action ? "block" : "none");
+  if (action === "transfer") {
+    document.getElementById("h-store").innerHTML = stores
+      .filter(s => s.store_id !== cur.store_id)
+      .map(s => `<option value="${s.store_id}">${esc(s.store_name)}</option>`).join("");
+    document.getElementById("h-tqty").value = cur.current_qty;
+  }
+  if (action === "loss") {
+    document.getElementById("h-lqty").value = cur.current_qty;
+    document.getElementById("h-lcat").value = cur.remaining_days < 0 ? "0" : "1";
+  }
+  openModal("handleModal");
+}
+
+async function submitHandle() {
+  const body = { batch_id: cur.batch_id, action: curAction };
+  if (curAction === "discount") body.discount_rate = document.getElementById("h-rate").value;
+  if (curAction === "transfer") {
+    body.to_store_id = document.getElementById("h-store").value;
+    body.qty = document.getElementById("h-tqty").value;
+    body.reason = document.getElementById("h-treason").value;
+  }
+  if (curAction === "loss") {
+    body.qty = document.getElementById("h-lqty").value;
+    body.loss_category = document.getElementById("h-lcat").value;
+    body.handling_method = document.getElementById("h-lmethod").value;
+    body.reason = document.getElementById("h-lreason").value;
+  }
+  try {
+    await api("/api/expiry/handle", { method: "POST", body: JSON.stringify(body) });
+    closeModal("handleModal");
+    toast("处理完成，业务单据与责任留痕已生成（T7）");
+    load();
+  } catch (e) { toast(e.message, true); }
+}
+
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

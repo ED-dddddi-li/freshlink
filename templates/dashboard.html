@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="cards">
+  <div class="kpi"><div class="label">昨日销售额（元）</div><div class="value" id="k-sales">-</div></div>
+  <div class="kpi"><div class="label">昨日销量（件）</div><div class="value" id="k-qty">-</div></div>
+  <div class="kpi"><div class="label">库存周转天数</div><div class="value" id="k-turn">-</div></div>
+  <div class="kpi yellow"><div class="label">近30天损耗金额（元）</div><div class="value" id="k-loss">-</div></div>
+  <div class="kpi red"><div class="label">红色临期任务</div><div class="value" id="k-red">-</div></div>
+  <div class="kpi yellow"><div class="label">黄色临期任务</div><div class="value" id="k-yellow">-</div></div>
+  <div class="kpi"><div class="label">待审核AI建议</div><div class="value" id="k-pending">-</div></div>
+</div>
+<div class="charts">
+  <div class="panel"><h2>近30天销售趋势（FR-08 经营决策看板）</h2><canvas id="trend" height="110"></canvas></div>
+  <div class="panel"><h2>损耗原因分布（近90天）</h2><canvas id="lossCat" height="220"></canvas></div>
+</div>
+<div class="panel"><h2>门店损耗对比（近90天）</h2><canvas id="lossStore" height="70"></canvas></div>
+
+<div class="charts3">
+  <div class="panel"><h2>品类销售趋势（近7天，G2）</h2><canvas id="catTrend" height="180"></canvas></div>
+  <div class="panel"><h2>各店库存周转天数（近7天均值，G3）</h2><canvas id="invDays" height="180"></canvas></div>
+</div>
+
+<div class="panel">
+  <h2>异常预警 Timeline（最近15条，G7）</h2>
+  <div id="alertFeed" style="display:flex;flex-direction:column;gap:8px;max-height:340px;overflow:auto"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+async function load() {
+  const s = await api("/api/dashboard/summary");
+  document.getElementById("k-sales").textContent = fmt(s.yesterday_sales);
+  document.getElementById("k-qty").textContent = fmt(s.yesterday_qty);
+  document.getElementById("k-turn").textContent = s.turnover_days == null ? "-" : s.turnover_days + " 天";
+  document.getElementById("k-loss").textContent = fmt(s.loss_30d);
+  document.getElementById("k-red").textContent = fmt(s.red_tasks);
+  document.getElementById("k-yellow").textContent = fmt(s.yellow_tasks);
+  document.getElementById("k-pending").textContent = fmt(s.pending_suggestions);
+
+  const t = await api("/api/dashboard/trend");
+  new Chart(document.getElementById("trend"), {
+    type: "line",
+    data: { labels: t.sales_trend.map(x => x.date.slice(5)),
+      datasets: [{ label: "销售额（元）", data: t.sales_trend.map(x => x.amount),
+        borderColor: "#2e7d4f", backgroundColor: "rgba(46,125,79,.12)", fill: true, tension: .3, pointRadius: 0 }] },
+    options: { plugins: { legend: { display: false } } }
+  });
+  new Chart(document.getElementById("lossCat"), {
+    type: "doughnut",
+    data: { labels: t.loss_by_category.map(x => x.name),
+      datasets: [{ data: t.loss_by_category.map(x => x.amount),
+        backgroundColor: ["#c0392b", "#d68910", "#7d3c98", "#2471a3", "#90a4ae"] }] },
+    options: { plugins: { legend: { position: "bottom" } } }
+  });
+  new Chart(document.getElementById("lossStore"), {
+    type: "bar",
+    data: { labels: t.loss_by_store.map(x => x.name.replace("星禾鲜品·", "")),
+      datasets: [{ label: "损耗金额（元）", data: t.loss_by_store.map(x => x.amount), backgroundColor: "#d68910" }] },
+    options: { plugins: { legend: { display: false } } }
+  });
+}
+load().catch(e => toast(e.message, true));
+
+// ---- 图表A：品类销售趋势（近7天）----
+async function loadCatTrend() {
+  const d = await api("/api/dashboard/category-trend");
+  const colors = ["#2e7d4f","#5bbf82","#d68910","#2471a3","#7d3c98"];
+  new Chart(document.getElementById("catTrend"), {
+    type: "line",
+    data: {
+      labels: d.dates.map(x => x.slice(5)),
+      datasets: d.datasets.map((ds, i) => ({
+        label: ds.label,
+        data: ds.data,
+        borderColor: colors[i % colors.length],
+        backgroundColor: "transparent",
+        tension: 0.3,
+        pointRadius: 3,
+      }))
+    },
+    options: { plugins: { legend: { position: "bottom" } } }
+  });
+}
+
+// ---- 图表B：各店库存周转天数 ----
+async function loadInvSnapshot() {
+  const d = await api("/api/dashboard/inventory-snapshot");
+  new Chart(document.getElementById("invDays"), {
+    type: "bar",
+    data: {
+      labels: d.items.map(x => x.store),
+      datasets: [{
+        label: "平均库存周转天数",
+        data: d.items.map(x => x.avg_days),
+        backgroundColor: d.items.map(x =>
+          x.avg_days > 10 ? "#c0392b" : x.avg_days > 6 ? "#d68910" : "#2e7d4f"
+        ),
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      plugins: { legend: { display: false } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: "天" } } }
+    }
+  });
+}
+
+// ---- 图表C：预警 Timeline ----
+const levelStyle = {
+  0: { cls: "b-blue",   icon: "ℹ" },
+  1: { cls: "b-yellow", icon: "⚠" },
+  2: { cls: "b-red",    icon: "🔴" },
+};
+async function loadAlerts() {
+  const d = await api("/api/dashboard/alerts");
+  document.getElementById("alertFeed").innerHTML = d.items.map(item => {
+    const s = levelStyle[item.level] || levelStyle[0];
+    const resolvedTag = item.resolved
+      ? `<span class="badge b-green" style="margin-left:6px">已处理</span>`
+      : `<span class="badge b-red" style="margin-left:6px">待处理</span>`;
+    return `<div style="display:flex;align-items:center;gap:10px;padding:9px 12px;
+              border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface)">
+      <span class="badge ${s.cls}" style="font-size:13px;padding:3px 8px">${s.icon} ${esc(item.level_name)}</span>
+      <span style="font-size:12px;color:var(--tx3);white-space:nowrap">${esc(item.store)}</span>
+      <span style="font-size:13px;flex:1">${esc(item.title)}</span>
+      ${resolvedTag}
+      <span style="font-size:11px;color:var(--tx3)">${esc(item.created_at.slice(0,16))}</span>
+    </div>`;
+  }).join("") || "<span style='color:var(--tx3);font-size:13px'>暂无预警事件</span>";
+}
+
+loadCatTrend().catch(e => toast(e.message, true));
+loadInvSnapshot().catch(e => toast(e.message, true));
+loadAlerts().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

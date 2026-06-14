@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="rule-tip">📦 供应商在线确认订单与交期（UC-04）；缺货替代须采购专员二次确认后才生效（BR-09）；供应商仅能看到自己的订单（R5）。</div>
+<div class="panel">
+  <h2>采购订单列表</h2>
+  <div id="orders">加载中…</div>
+</div>
+
+<div class="modal-mask" id="subModal">
+  <div class="modal">
+    <h3>缺货替代反馈（BR-09）</h3>
+    <div class="form-row">
+      <div><label>替代商品ID</label><input type="number" id="sub-pid" style="width:120px" placeholder="如 2"></div>
+      <div style="flex:1"><label>替代原因（必填）</label><input id="sub-reason" style="width:100%" placeholder="如：原商品产地断货，建议替换同品类商品"></div>
+    </div>
+    <div class="hint">原型简化：直接输入替代商品ID（商品列表见库存页）。提交后订单转入「缺货替代待确认」，由采购专员审批。</div>
+    <div class="actions">
+      <button class="btn gray" onclick="closeModal('subModal')">取消</button>
+      <button class="btn" onclick="submitSub()">提交反馈</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const role = "{{ user.role_code }}";
+let curOrder = null, curDetail = null;
+
+async function load() {
+  const data = await api("/api/orders");
+  if (!data.items.length) { document.getElementById("orders").textContent = "暂无订单"; return; }
+  document.getElementById("orders").innerHTML = data.items.map(o => {
+    const stCls = { 1: "b-yellow", 2: "b-blue", 3: "b-purple", 4: "b-purple", 5: "b-red", 7: "b-green" };
+    let ops = "";
+    if (role === "supplier" && o.order_status === 1) {
+      ops = `<button class="btn small" onclick="confirmOrder(${o.order_id})">确认订单与交期</button>
+             <button class="btn small orange" onclick="openSub(${o.order_id})">反馈缺货替代</button>`;
+    }
+    if (role === "purchaser" && o.order_status === 5) {
+      ops = `<button class="btn small" onclick="approveSub(${o.order_id}, true)">同意替代</button>
+             <button class="btn small red" onclick="approveSub(${o.order_id}, false)">拒绝替代</button>`;
+    }
+    const details = o.details.map(d => {
+      const rep = d.replacement_name ? ` <span class="badge b-red">缺货替代→${esc(d.replacement_name)}</span>` : "";
+      return `<tr data-detail="${d.detail_id}"><td>${esc(d.product_name)}${rep}</td>
+        <td>${d.order_qty} ${d.unit}</td><td>${d.received_qty}</td><td>¥${d.unit_price}</td></tr>`;
+    }).join("");
+    return `<div style="border:1px solid #e0eae3;border-radius:8px;padding:12px 14px;margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div><b>${o.order_code}</b>
+          <span class="badge ${stCls[o.order_status] || 'b-gray'}">${o.status_name}</span>
+          <span class="hint">${esc(o.store_name)} ← ${esc(o.supplier_name)} | 期望到货 ${o.expected_delivery_date} | 金额 ¥${fmt(o.total_amount)}</span>
+        </div><div>${ops}</div></div>
+      <table><thead><tr><th>商品</th><th>订购量</th><th>已收货</th><th>采购价</th></tr></thead>
+      <tbody>${details}</tbody></table></div>`;
+  }).join("");
+}
+
+async function confirmOrder(oid) {
+  try {
+    await api(`/api/orders/${oid}/confirm`, { method: "POST", body: JSON.stringify({ action: "confirm" }) });
+    toast("订单已确认，履约数据已留痕（T5）"); load();
+  } catch (e) { toast(e.message, true); }
+}
+
+function openSub(oid) {
+  curOrder = oid;
+  document.getElementById("sub-pid").value = "";
+  document.getElementById("sub-reason").value = "";
+  // 原型简化：默认替代第一条明细
+  openModal("subModal");
+}
+async function submitSub() {
+  try {
+    const data = await api("/api/orders");
+    const order = data.items.find(o => o.order_id === curOrder);
+    await api(`/api/orders/${curOrder}/confirm`, { method: "POST", body: JSON.stringify({
+      action: "substitute", detail_id: order.details[0].detail_id,
+      replacement_product_id: document.getElementById("sub-pid").value,
+      reason: document.getElementById("sub-reason").value }) });
+    closeModal("subModal"); toast("已提交缺货替代，等待采购专员确认（BR-09）"); load();
+  } catch (e) { toast(e.message, true); }
+}
+async function approveSub(oid, accept) {
+  try {
+    await api(`/api/orders/${oid}/approve-substitute`, { method: "POST", body: JSON.stringify({ accept }) });
+    toast(accept ? "已同意缺货替代" : "已拒绝，退回供应商"); load();
+  } catch (e) { toast(e.message, true); }
+}
+
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

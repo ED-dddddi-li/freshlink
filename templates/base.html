@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>{{ title }} - 鲜链智补 FreshLink</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="logo">🥬 鲜链智补<small>FreshLink 社区生鲜AI补货与临期损耗管理</small></div>
+    <nav>
+      {% for item in nav %}
+      <a href="{{ item.path }}" class="{{ 'active' if request.path == item.path else '' }}">{{ item.title }}</a>
+      {% endfor %}
+    </nav>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <h1>{{ title }}</h1>
+      <div class="userbox">
+        {{ user.emp_name }}<span class="role">{{ user.role_name }}</span>
+        {% if user.store_name %}{{ user.store_name }}{% endif %}
+        <a href="/logout">退出</a>
+      </div>
+    </div>
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+{% block scripts %}{% endblock %}
+</body>
+</html>

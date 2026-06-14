@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="rule-tip">⚖️ AI 只输出建议，不直接下单（非功能需求·AI风险控制）。低置信度建议必须填写人工复核意见（BR-04）；调整建议必须填写原因并保留原始建议量（BR-05）。</div>
+<div class="panel">
+  <h2>今日 AI 补货建议 <button class="btn small" style="float:right" onclick="genToday()">⟳ 手动生成今日建议（UC-02）</button></h2>
+  <table>
+    <thead><tr>
+      <th>门店</th><th>商品</th><th>预测3天销量</th><th>当前库存</th><th>在途</th>
+      <th>AI建议订货量</th><th>置信度</th><th>缺货风险</th><th>状态</th><th>操作</th>
+    </tr></thead>
+    <tbody id="tbody"><tr><td colspan="10">加载中…</td></tr></tbody>
+  </table>
+</div>
+
+<div class="modal-mask" id="reviewModal">
+  <div class="modal">
+    <h3 id="m-title">审核补货建议</h3>
+    <div id="m-info" style="font-size:13px;color:#567;margin-bottom:10px"></div>
+    <div id="m-forecast" style="font-size:12px;background:#f4f9f5;border-radius:6px;padding:10px;margin-bottom:12px"></div>
+    <div class="form-row" id="m-qty-row" style="display:none">
+      <div><label>调整后订货量</label><input type="number" id="m-qty" min="0" style="width:140px"></div>
+    </div>
+    <div><label style="font-size:12px;color:#607060">审核意见 / 调整原因 <span id="m-required" style="color:#c0392b"></span></label>
+      <textarea id="m-comment" rows="3" style="width:100%" placeholder="例如：周末门店做社区活动，预计客流上升，上调订货量"></textarea></div>
+    <div class="actions">
+      <button class="btn gray" onclick="closeModal('reviewModal')">取消</button>
+      <button class="btn" id="m-submit">提交</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let items = [], threshold = 0.6;
+
+async function load() {
+  const data = await api("/api/suggestions");
+  items = data.items; threshold = data.threshold;
+  const rows = items.map(it => {
+    const conf = it.model_confidence;
+    const confHtml = conf < threshold
+      ? `<span class="conf-low">${conf.toFixed(2)} ⚠须人工复核</span>` : conf.toFixed(2);
+    const riskHtml = ["<span class='badge b-green'>无</span>", "<span class='badge b-blue'>低</span>",
+                      "<span class='badge b-yellow'>中</span>", "<span class='badge b-red'>高</span>"][it.shortage_risk];
+    const stHtml = { "待审核": "b-gray", "已接受": "b-green", "已调整": "b-blue", "已驳回": "b-red" };
+    const ops = it.review_status === 0
+      ? `<button class="btn small" onclick="openReview(${it.suggestion_id},'accept')">接受</button>
+         <button class="btn small orange" onclick="openReview(${it.suggestion_id},'adjust')">调整</button>
+         <button class="btn small red" onclick="openReview(${it.suggestion_id},'reject')">驳回</button>`
+      : (it.review_comment ? `<span class="hint">${esc(it.review_comment)}</span>` : "");
+    return `<tr>
+      <td>${esc(it.store_name)}</td>
+      <td>${esc(it.product_name)} <span class="hint">${esc(it.specification || "")}</span></td>
+      <td>${it.predicted_sales_3d}</td><td>${it.current_stock}</td><td>${it.in_transit_qty}</td>
+      <td><b>${it.suggested_order_qty}</b> ${it.unit}</td>
+      <td>${confHtml}</td><td>${riskHtml}</td>
+      <td><span class="badge ${stHtml[it.review_status_name] || 'b-gray'}">${it.review_status_name}</span></td>
+      <td>${ops}</td></tr>`;
+  });
+  document.getElementById("tbody").innerHTML = rows.join("") || "<tr><td colspan='10'>今日暂无建议，可点击右上角手动生成</td></tr>";
+}
+
+async function genToday() {
+  try {
+    const r = await api("/api/suggestions/generate", { method: "POST", body: "{}" });
+    toast(r.created ? `已生成 ${r.created} 条建议` : "今日建议已存在，无需重复生成");
+    load();
+  } catch (e) { toast(e.message, true); }
+}
+
+let cur = null, curAction = null;
+async function openReview(id, action) {
+  cur = items.find(x => x.suggestion_id === id); curAction = action;
+  const titles = { accept: "接受 AI 建议（UC-03）", adjust: "调整 AI 建议（BR-05）", reject: "驳回 AI 建议" };
+  document.getElementById("m-title").textContent = titles[action];
+  document.getElementById("m-info").innerHTML =
+    `${esc(cur.store_name)} / <b>${esc(cur.product_name)}</b>：AI建议 <b>${cur.suggested_order_qty}</b> ${cur.unit}，置信度 ${cur.model_confidence.toFixed(2)}`;
+  document.getElementById("m-qty-row").style.display = action === "adjust" ? "flex" : "none";
+  document.getElementById("m-qty").value = cur.suggested_order_qty;
+  const needComment = action !== "accept" || cur.model_confidence < threshold;
+  document.getElementById("m-required").textContent = needComment ? "（必填）" : "（选填）";
+  document.getElementById("m-comment").value = "";
+  document.getElementById("m-forecast").textContent = "预测明细加载中…";
+  openModal("reviewModal");
+  try {
+    const f = await api(`/api/suggestions/${id}/forecast`);
+    document.getElementById("m-forecast").innerHTML =
+      "<b>AI 计算过程（可解释）：</b><br>" + f.daily.map(d =>
+        `${d.date} 基线 ${d.base} × 因子 ${d.factor}（${d.weather || "-"}${d.is_holiday ? "·节假日" : ""}）= ${d.predicted}`
+      ).join("<br>") + `<br><b>${esc(f.formula)}</b>`;
+  } catch (e) { document.getElementById("m-forecast").textContent = e.message; }
+}
+
+document.getElementById("m-submit").onclick = async () => {
+  try {
+    const body = { action: curAction, comment: document.getElementById("m-comment").value };
+    if (curAction === "adjust") body.qty = document.getElementById("m-qty").value;
+    const r = await api(`/api/suggestions/${cur.suggestion_id}/review`, { method: "POST", body: JSON.stringify(body) });
+    closeModal("reviewModal");
+    toast(r.order_code ? `审核完成，已并入采购单 ${r.order_code} 并推送供应商` : `审核完成：${r.status}`);
+    load();
+  } catch (e) { toast(e.message, true); }
+};
+
+load().catch(e => toast(e.message, true));
+</script>
+{% endblock %}

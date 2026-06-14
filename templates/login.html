@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>登录 - 鲜链智补 FreshLink</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <div class="login-left">
+      <h1>🥬 鲜链智补 FreshLink</h1>
+      <p>社区生鲜连锁门店 AI 智能补货与临期损耗管理系统（课程原型）</p>
+      <div class="err" id="err"></div>
+      <input id="emp_code" placeholder="员工工号，如 E003">
+      <input id="password" type="password" placeholder="密码（演示统一 123456）">
+      <button class="btn" onclick="doLogin()">登 录</button>
+    </div>
+    <div class="demo-list">
+      <h4>演示账号（点击填充，密码 123456）</h4>
+      <div id="accounts"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+async function loadAccounts() {
+  const data = await api("/api/demo-accounts");
+  document.getElementById("accounts").innerHTML = data.items.map(a =>
+    `<div class="demo-item" onclick="fill('${a.code}')"><b>${a.code}</b> ${a.name}<br><span style="color:#9ab">${a.hint}</span></div>`
+  ).join("");
+}
+function fill(code) {
+  document.getElementById("emp_code").value = code;
+  document.getElementById("password").value = "123456";
+}
+async function doLogin() {
+  try {
+    await api("/api/login", { method: "POST", body: JSON.stringify({
+      emp_code: document.getElementById("emp_code").value,
+      password: document.getElementById("password").value }) });
+    location.href = "/";
+  } catch (e) { document.getElementById("err").textContent = e.message; }
+}
+document.addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+loadAccounts();
+</script>
+</body>
+</html>
